@@ -159,6 +159,21 @@ func TestFromURL(t *testing.T) {
 			want: QueryMap{"": "value"},
 		},
 		{
+			name: "unclosed bracket",
+			args: args{URL: "example.com?%5B=1&%5Ba=2&a%5Bb=3"},
+			want: QueryMap{"[": "1", "[a": "2", "a[b": "3"},
+		},
+		{
+			name: "bracket closed before opened",
+			args: args{URL: "example.com?a%5Db%5Bc=1"},
+			want: QueryMap{"a]b[c": "1"},
+		},
+		{
+			name: "unclosed bracket in nested key",
+			args: args{URL: "example.com?a[b][%5B=1"},
+			want: QueryMap{"a": QueryMap{"b": QueryMap{"[": "1"}}},
+		},
+		{
 			name: "nested arrays",
 			args: args{URL: "example.com?b[0][]=1&b[0][]=2&b[1][]=3"},
 			want: QueryMap{

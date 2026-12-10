@@ -114,7 +114,7 @@ func nestedQuery(data QueryMap, key string, value []string) QueryMap {
 		currentKey = key[:nextEnd]
 	} else if nextStart != -1 && nextEnd != -1 && nextStart+1 == nextEnd { // key[]
 		currentKey = key[:nextStart]
-	} else if nextEnd+1 == nextStart { // key][
+	} else if nextEnd != -1 && nextEnd+1 == nextStart { // key][
 		currentKey = key[:nextEnd]
 	} else if nextStart != -1 && nextStart < nextEnd { // key[a] or key[]
 		currentKey = key[:nextStart]
@@ -127,7 +127,7 @@ func nestedQuery(data QueryMap, key string, value []string) QueryMap {
 		return data.set(currentKey, value)
 	}
 
-	if nextStart != -1 {
+	if nextStart != -1 && currentKey != key {
 		nextKey := ""
 		if nextEnd != -1 && nextEnd < nextStart { // b][a
 			nextKey = key[nextEnd+2:]
