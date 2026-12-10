@@ -1,7 +1,7 @@
 package querymap
 
 import (
-	"github.com/mitchellh/mapstructure"
+	"github.com/go-viper/mapstructure/v2"
 	"golang.org/x/exp/maps"
 	"net/url"
 	"slices"
@@ -178,13 +178,14 @@ func FromValues(urlQuery url.Values) QueryMap {
 
 // ToStruct converts QueryMap into a structure of type T using mapstructure.
 // The fields of the structure are read by the `json` tag.
+// Values that cannot be decoded into their fields are reported as *DecodeError.
 func ToStruct[T any](m QueryMap) (*T, error) {
 	var result T
 
 	config := &mapstructure.DecoderConfig{Metadata: nil, Result: &result, WeaklyTypedInput: true, TagName: "json"}
 	decoder, _ := mapstructure.NewDecoder(config)
 	if err := decoder.Decode(m); err != nil {
-		return nil, err
+		return nil, newDecodeError(err)
 	}
 
 	return &result, nil

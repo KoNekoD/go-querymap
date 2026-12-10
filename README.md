@@ -10,7 +10,7 @@ structure (nested-Map / slices), and then convert that data into Go structures a
 - Allows converting parsing results into structures via `mapstructure`.
 - Automatically detects sequences of numeric keys (`0`, `1`, `2`, etc.), converting them into slices.
 - Can handle all types of Go query-parameters (`string`, `[]string`, `map[string]any`, etc.).
-- Allows convenient conversion of parsing results into structures (using [mapstructure](https://github.com/mitchellh/mapstructure) package).
+- Allows convenient conversion of parsing results into structures (using [mapstructure](https://github.com/go-viper/mapstructure) package).
 
 ## Installation
 

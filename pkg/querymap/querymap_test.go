@@ -2,10 +2,12 @@ package querymap
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/mitchellh/mapstructure"
+	"github.com/go-viper/mapstructure/v2"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -569,10 +571,169 @@ func TestToStructError(t *testing.T) {
 	if err == nil {
 		t.Errorf("Expected error, got nil")
 	} else {
-		const exceptedErr = "1 error(s) decoding:\n\n* name: unsupported type: complex64"
+		const exceptedErr = "name must be complex64, got 1"
 		if err.Error() != exceptedErr {
 			t.Errorf("Expected error to be '%s', got %v", exceptedErr, err)
 		}
+	}
+}
+
+func TestToStructDecodeError(t *testing.T) {
+	type Pagination struct {
+		Limit     *int `json:"limit"`
+		StartFrom int  `json:"startFrom"`
+	}
+	type Filter struct {
+		Genres []int `json:"genres"`
+		Adult  bool  `json:"adult"`
+	}
+	type Dto struct {
+		Pagination *Pagination `json:"pagination"`
+		Filter     Filter      `json:"filter"`
+		Name       string      `json:"name"`
+	}
+
+	tests := []struct {
+		query  string
+		fields []*FieldError
+	}{
+		{
+			query:  "pagination[limit]=10.5",
+			fields: []*FieldError{{Field: "pagination.limit", Expected: reflect.TypeFor[int](), Value: "10.5"}},
+		},
+		{
+			query:  "pagination[limit]=null",
+			fields: []*FieldError{{Field: "pagination.limit", Expected: reflect.TypeFor[int](), Value: "null"}},
+		},
+		{
+			query:  "filter[genres][]=1&filter[genres][]=a",
+			fields: []*FieldError{{Field: "filter.genres[1]", Expected: reflect.TypeFor[int](), Value: "a"}},
+		},
+		{
+			query:  "filter[adult]=maybe",
+			fields: []*FieldError{{Field: "filter.adult", Expected: reflect.TypeFor[bool](), Value: "maybe"}},
+		},
+		{
+			query: "pagination[limit]=x&pagination[startFrom]=y",
+			fields: []*FieldError{
+				{Field: "pagination.limit", Expected: reflect.TypeFor[int](), Value: "x"},
+				{Field: "pagination.startFrom", Expected: reflect.TypeFor[int](), Value: "y"},
+			},
+		},
+		{
+			query:  "pagination=10",
+			fields: []*FieldError{{Field: "pagination"}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			values, err := url.ParseQuery(tt.query)
+			panicIfErr(err)
+
+			_, err = FromValuesToStruct[Dto](values)
+
+			var decodeErr *DecodeError
+			if !errors.As(err, &decodeErr) {
+				t.Fatalf("Expected *DecodeError, got %T: %v", err, err)
+			}
+
+			if len(decodeErr.Fields) != len(tt.fields) {
+				t.Fatalf("Expected %d fields, got %v", len(tt.fields), decodeErr)
+			}
+
+			for _, want := range tt.fields {
+				i := slices.IndexFunc(decodeErr.Fields, func(got *FieldError) bool { return got.Field == want.Field })
+				if i == -1 {
+					t.Fatalf("Expected field %s, got %v", want.Field, decodeErr)
+				}
+
+				got := decodeErr.Fields[i]
+				if got.Expected != want.Expected || got.Value != want.Value || got.Err == nil {
+					t.Errorf("Expected %+v, got %+v", want, got)
+				}
+			}
+		})
+	}
+}
+
+type testUnmarshalerInner struct {
+	A int `mapstructure:"a"`
+	B int `mapstructure:"b"`
+}
+
+type testUnmarshaler struct {
+	Inner testUnmarshalerInner
+}
+
+func (u *testUnmarshaler) UnmarshalMapstructure(in any) error {
+	return mapstructure.WeakDecode(in, &u.Inner)
+}
+
+type testBrokenUnmarshaler struct{}
+
+func (u *testBrokenUnmarshaler) UnmarshalMapstructure(in any) error {
+	return &mapstructure.ParseError{Value: in, Err: strconv.ErrSyntax}
+}
+
+func TestToStructDecodeErrorUnmarshaler(t *testing.T) {
+	_, err := FromURLStringToStruct[struct {
+		W testUnmarshaler `json:"w"`
+	}]("site.com?w[a]=x&w[b]=y")
+
+	var decodeErr *DecodeError
+	if !errors.As(err, &decodeErr) || len(decodeErr.Fields) != 2 {
+		t.Fatalf("Expected *DecodeError with 2 fields, got %v", err)
+	}
+
+	for i, want := range []*FieldError{
+		{Field: "w.a", Expected: reflect.TypeFor[int](), Value: "x"},
+		{Field: "w.b", Expected: reflect.TypeFor[int](), Value: "y"},
+	} {
+		got := decodeErr.Fields[i]
+		if got.Field != want.Field || got.Expected != want.Expected || got.Value != want.Value {
+			t.Errorf("Expected %+v, got %+v", want, got)
+		}
+	}
+
+	_, err = FromURLStringToStruct[struct {
+		B testBrokenUnmarshaler `json:"b"`
+	}]("site.com?b=1")
+
+	if !errors.As(err, &decodeErr) || len(decodeErr.Fields) != 1 || decodeErr.Fields[0].Field != "b" {
+		t.Fatalf("Expected *DecodeError for b, got %v", err)
+	}
+
+	if decodeErr.Fields[0].Expected != nil {
+		t.Errorf("Expected no type, got %v", decodeErr.Fields[0].Expected)
+	}
+}
+
+func TestFieldErrorCause(t *testing.T) {
+	_, err := FromURLStringToStruct[struct {
+		Limit int `json:"limit"`
+	}]("site.com?limit=99999999999999999999")
+
+	var fieldErr *FieldError
+	if !errors.As(err, &fieldErr) {
+		t.Fatalf("Expected *FieldError, got %v", err)
+	}
+
+	if !errors.Is(fieldErr, strconv.ErrRange) {
+		t.Errorf("Expected strconv.ErrRange cause, got %v", fieldErr.Err)
+	}
+}
+
+func TestDecodeErrorMessage(t *testing.T) {
+	_, err := FromURLStringToStruct[struct {
+		Pagination struct {
+			Limit int `json:"limit"`
+		} `json:"pagination"`
+	}]("site.com?pagination[limit]=10.5")
+
+	const exceptedErr = `pagination.limit must be int, got "10.5"`
+	if err == nil || err.Error() != exceptedErr {
+		t.Errorf("Expected error to be '%s', got %v", exceptedErr, err)
 	}
 }
 
